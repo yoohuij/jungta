@@ -391,7 +391,7 @@ class AntiRaid:
                       "donation_rank_roles":["first_role","second_role","third_role"],
                       "donation_role_assignments":["role_id"],"donation_tier_assignments":["role_id"],
                       "donation_supporter_assignments":["role_id"]}
-        role_columns.update({'role_exemptions': ['role_id'], 'verification_settings': ['member_role', 'family_role', 'newface_role', 'adult_role', 'minor_role', 'male_role', 'female_role']})
+        role_columns.update({'role_exemptions': ['role_id'], 'verification_settings': ['member_role', 'family_role', 'newface_role', 'adult_role', 'minor_role', 'male_role', 'female_role', 'peak_role', 'heaven_role', 'jaegyeom_role', 'light_role', 'white_role']})
         channel_columns.update({'member_log_settings': ['join_channel', 'leave_channel'], 'verification_settings': ['welcome_channel']})
         channel_columns.update({"donation_settings":["notice_channel","ranking_channel"],
                                 "lawless_settings":["channel_id"],"voice_activity":["channel_id"]})

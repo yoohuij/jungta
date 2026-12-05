@@ -20,7 +20,7 @@ REPLACED = (
     '역할예외설정', '역할예외제거', '예외역할목록', '경고역할', '무법지대지정',
 )
 CATEGORIES = ('회의', '후원', '후원역할', '관리자', '예외', '기타', '인증')
-TIERS = (300, 100, 60, 40, 20)
+TIERS = ()
 PAGE_SIZE = 6
 
 
@@ -70,19 +70,17 @@ FIELDS = {
 }
 for amount in TIERS:
     FIELDS[f'tier_{amount}'] = Field(f'{amount}만 원 이상', 'donation_tiers', 'role_id', 'role', 'bot_owner', where=('amount', amount * 10000), assignable=True)
-for key, label in (('member', '서버원'), ('family', '팸원'), ('adult', '성인'), ('minor', '미성년자'), ('male', '남자'), ('female', '여자'), ('newface', '뉴페이스')):
+for key, label in (('family', '기본멤버'), ('peak', '정점'), ('heaven', '천상'), ('jaegyeom', '재겸'), ('light', '빛팸'), ('white', '백강')):
     FIELDS[f'verify_{key}'] = Field(label, 'verification_settings', f'{key}_role', 'role', assignable=True)
-FIELDS['welcome'] = Field('환영 메시지', 'verification_settings', 'welcome', 'message')
-FIELDS['welcome_channel'] = Field('메인채팅방', 'verification_settings', 'welcome_channel', 'text')
 PAGES = {
     '회의': [('방 지정', ['meeting', 'chat', 'notice', 'reason', 'log'])],
     '후원': [('메시지·채널', ['donation_text', 'ranking_text', 'donation_channel', 'ranking_channel'])],
-    '후원역할': [('금액별 역할', [f'tier_{n}' for n in TIERS]), ('기본·순위 역할', ['supporter', 'first', 'second', 'third'])],
+    '후원역할': [('기본·순위 역할', ['supporter', 'first', 'second', 'third'])],
     '카테고리': [('일반 역할카테고리', ['categories']), ('특수역할카테고리', ['special', 'end'])],
     '관리자': [('관리자', ['admins']), ('보안팀 유저', ['deputy_users']), ('보안팀 역할', ['deputy_roles'])],
     '예외': [('개인 예외', ['exempt_users']), ('역할 예외', ['exempt_roles'])],
     '기타': [('무법지대', ['lawless_channel', 'lawless_notice', 'lawless_target']), ('닉네임·경고', ['nickname_auto', 'warning']), ('닉네임 제외 역할', ['nickname_exclusions']), ('테러방지·활동률', ['raid_log'])],
-    '인증': [('인증 역할·환영 메시지', [f'verify_{k}' for k in ('member', 'family', 'adult', 'minor', 'male', 'female', 'newface')] + ['welcome_channel', 'welcome'])],
+    '인증': [('기본멤버·소속 역할', [f'verify_{k}' for k in ('family', 'peak', 'heaven', 'jaegyeom', 'light', 'white')])],
 }
 REMOVED_FIELDS = {'categories', 'special', 'end', 'nickname_exclusions', 'nickname_auto', 'lawless_channel', 'lawless_notice', 'lawless_target'}
 FIELDS = {key: value for key, value in FIELDS.items() if key not in REMOVED_FIELDS}
@@ -95,6 +93,9 @@ def ensure_verification(database):
     with closing(database()) as db, db:
         db.execute('CREATE TABLE IF NOT EXISTS verification_settings (guild_id INTEGER PRIMARY KEY, member_role INTEGER, family_role INTEGER, adult_role INTEGER, minor_role INTEGER, male_role INTEGER, female_role INTEGER, welcome TEXT)')
         columns = {row[1] for row in db.execute('PRAGMA table_info(verification_settings)')}
+        for key in ('peak', 'heaven', 'jaegyeom', 'light', 'white'):
+            if f'{key}_role' not in columns:
+                db.execute(f'ALTER TABLE verification_settings ADD COLUMN {key}_role INTEGER')
         if 'newface_role' not in columns:
             db.execute('ALTER TABLE verification_settings ADD COLUMN newface_role INTEGER')
         if 'welcome_channel' not in columns:
@@ -279,7 +280,7 @@ class PanelFeature:
         if any(FIELDS[k].table == 'verification_settings' for k in changed):
             roles = [draft[k] for k in FIELDS if k.startswith('verify_') and draft[k] is not None]
             if len(roles) != len(set(roles)):
-                raise ValueError('인증 역할 7개는 서로 다른 역할로 지정해 주세요.')
+                raise ValueError('기본멤버와 소속 역할 6개는 서로 다르게 지정해 주세요.')
         for key in changed & {'donation_text', 'ranking_text'}:
             text = draft[key]
             if not text:
@@ -296,18 +297,7 @@ class PanelFeature:
         if changed & donation_keys:
             ids = [draft[k] for k in donation_keys if draft[k]]
             if len(ids) != len(set(ids)):
-                raise ValueError('금액별·순위별·기본 후원자 역할은 서로 다르게 지정해 주세요.')
-            with self.ns['donation_feature'].store.connection() as db:
-                legacy = [r[0] for r in db.execute('SELECT role_id FROM donation_tiers WHERE guild_id=? AND amount NOT IN (200000,400000,600000,1000000,3000000)', (guild.id,))]
-            if not changed & {f'tier_{n}' for n in TIERS} and set(legacy) & set(ids):
-                raise ValueError('이 역할은 기존 다른 금액 단계에서 사용 중입니다. 기존 금액 설정을 먼저 정리해 주세요.')
-            with self.ns['donation_feature'].store.connection() as db:
-                tracked = {kind: {r[0] for r in db.execute(f'SELECT DISTINCT role_id FROM {table} WHERE guild_id=?', (guild.id,))} for kind, table in (('rank', 'donation_role_assignments'), ('tier', 'donation_tier_assignments'), ('common', 'donation_supporter_assignments'))}
-            new_rank = {draft[k] for k in ('first', 'second', 'third')} - {None}
-            new_tier = {draft[f'tier_{n}'] for n in TIERS} - {None}
-            new_common = {draft['supporter']} - {None}
-            if new_rank & (tracked['tier'] | tracked['common']) or new_tier & (tracked['rank'] | tracked['common']) or new_common & (tracked['rank'] | tracked['tier']):
-                raise ValueError('다른 후원 종류에서 지급 중인 역할입니다. 기존 설정을 해제·적용해 회수를 마친 뒤 다시 지정해 주세요.')
+                raise ValueError('순위별·기본 후원자 역할은 서로 다르게 지정해 주세요.')
         if changed & {'chat', 'notice', 'reason', 'log', 'lawless_channel'}:
             if draft['chat'] and draft['chat'] in (draft['notice'], draft['reason'], draft['log'], draft.get('lawless_channel')):
                 raise ValueError('회의채팅방은 공지·사유·로그·무법지대 채널과 겹칠 수 없습니다.')
@@ -607,10 +597,8 @@ class Panel(discord.ui.LayoutView):
             if self.category == '기타' and keys == ['raid_log']:
                 box.add_item(discord.ui.TextDisplay(self.feature.info(self.guild.id)))
             if self.category == '인증':
-                box.add_item(discord.ui.TextDisplay('/인증에서 나이·성별을 선택하고 전송하면 공통 역할 3개와 선택 역할 2개를 지급합니다.\n환영 메시지의 {user}는 인증한 유저 멘션이며, 지정한 메인채팅방에 전송됩니다.'))
-            if self.category == '후원역할' and self.tab == 0 and self.base['_legacy_tiers']:
-                old = '\n'.join(f'{amount:,}원: <@&{role}>' for amount, role in self.base['_legacy_tiers'])
-                box.add_item(discord.ui.TextDisplay('**기존 다른 금액 단계**\n' + old[:700] + '\n금액별 역할을 변경·적용하면 기존 단계 전체를 위 5개 금액 설정으로 교체합니다.'))
+                box.add_item(discord.ui.TextDisplay('인증 시 기본멤버와 선택한 소속 역할을 지급합니다. /소속이전으로 소속만 변경할 수 있습니다.'))
+
         if self.status:
             box.add_item(discord.ui.TextDisplay(self.status[:900]))
         count = len(self.changed())

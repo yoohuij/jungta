@@ -162,7 +162,7 @@ class DonationFeature:
 
     async def update_rank_roles(self, guild_id):
         errors = []
-        for updater in (self._update_rank_roles, self.update_tier_roles, self.update_supporter_role):
+        for updater in (self._update_rank_roles, self.update_supporter_role):
             try:
                 await updater(guild_id)
             except (ValueError, discord.HTTPException) as error:
@@ -171,6 +171,8 @@ class DonationFeature:
             raise ValueError('후원 역할 갱신 실패: ' + ', '.join(errors))
 
     async def update_tier_roles(self, guild_id, *, common=False):
+        if not common:
+            return
         assignment_table = 'donation_supporter_assignments' if common else 'donation_tier_assignments'
         with self.store.connection() as db:
             tiers = db.execute('SELECT 1,role_id FROM donation_supporter_role WHERE guild_id=?' if common else 'SELECT amount,role_id FROM donation_tiers WHERE guild_id=? ORDER BY amount', (guild_id,)).fetchall()
