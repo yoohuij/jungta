@@ -12,16 +12,16 @@ from discord import app_commands
 from dotenv import load_dotenv
 
 
-# .env를 실행 폴더가 아닌 bot.py와 동일한 폴더에서만 읽습니다.
+                                         
 ENVIRONMENT_PATH = Path(__file__).resolve().with_name(".env")
 load_dotenv(ENVIRONMENT_PATH, override=True)
 
-# 기존 봇의 환경변수나 데이터 파일을 공유하지 않습니다.
+                                
 DATABASE_PATH = Path(__file__).resolve().with_name("jeongtabus.sqlite3")
 EMBED_LIMIT = 3_700
 MENTION_CHUNK_LIMIT = 1_850
 NOTICE_CONTENT_LIMIT = 1_800
-# Discord 임베드 필드 값은 최대 1,024자입니다.
+                                 
 NOTICE_RESULT_LIMIT = 900
 NOTICE_RETRY_COUNT = 5
 
@@ -276,7 +276,7 @@ def get_approved_absences(guild_id: int) -> list[tuple[int, str]]:
 
 
 def reset_absence_data(guild_id: int) -> tuple[int, int]:
-    """해당 서버의 승인 명단과 신청 자료를 한 트랜잭션으로 초기화합니다."""
+    pass
     with database() as connection:
         approved_count = connection.execute(
             "DELETE FROM approved_absences WHERE guild_id = ?", (guild_id,)
@@ -303,7 +303,12 @@ def get_notice_exemptions(guild_id: int) -> set[int]:
         rows = connection.execute(
             "SELECT user_id FROM global_exemptions ORDER BY user_id"
         ).fetchall()
-    return {row[0] for row in rows}
+    ids = {row[0] for row in rows}
+    guild = bot.get_guild(guild_id)
+    if guild is not None:
+        role_ids = get_exemption_roles(guild_id)
+        ids.update(member.id for member in guild.members if any(role.id in role_ids for role in member.roles))
+    return ids
 
 
 def set_notice_exemption(guild_id: int, user_id: int, is_exempt: bool) -> None:
@@ -320,14 +325,14 @@ def set_notice_exemption(guild_id: int, user_id: int, is_exempt: bool) -> None:
             )
 
 
-def filter_exception_mentions(chunk: str) -> str:
-    exempt_ids = get_notice_exemptions(0)
+def filter_exception_mentions(chunk: str, guild_id: int) -> str:
+    exempt_ids = get_notice_exemptions(guild_id)
     return " ".join(token for token in chunk.split() if int(token.strip("<@!>")) not in exempt_ids)
 
 
 def set_manual_absence(guild_id: int, user_id: int, owner_id: int, adding: bool) -> None:
     with database() as connection:
-        # 이전 대기 신청을 처리해 수동 제거 이후 다시 승인되는 것을 방지합니다.
+                                                  
         connection.execute("DELETE FROM absence_requests WHERE guild_id = ? AND user_id = ?", (guild_id, user_id))
         if adding:
             connection.execute(
@@ -340,10 +345,10 @@ def set_manual_absence(guild_id: int, user_id: int, owner_id: int, adding: bool)
 
 
 def is_bot_administrator(guild_id: int, user_id: int) -> bool:
-    """서버 ID는 기존 호출 호환용이며, 권한은 봇 전체 명단에서 조회합니다."""
+    pass
     if is_suspended(user_id):
         return False
-    with database() as connection:
+    with closing(database()) as connection:
         row = connection.execute(
             "SELECT 1 FROM global_administrators WHERE user_id = ?",
             (user_id,),
@@ -352,7 +357,7 @@ def is_bot_administrator(guild_id: int, user_id: int) -> bool:
 
 
 def set_bot_administrator(guild_id: int, user_id: int, is_administrator: bool) -> None:
-    with database() as connection:
+    with closing(database()) as connection, connection:
         if is_administrator:
             connection.execute(
                 "INSERT OR IGNORE INTO global_administrators (user_id) VALUES (?)",
@@ -366,7 +371,7 @@ def set_bot_administrator(guild_id: int, user_id: int, is_administrator: bool) -
 
 
 def get_bot_administrator_ids(guild_id: int) -> list[int]:
-    with database() as connection:
+    with closing(database()) as connection:
         rows = connection.execute(
             "SELECT user_id FROM global_administrators ORDER BY user_id",
         ).fetchall()
@@ -392,7 +397,7 @@ def can_review_meeting(interaction: discord.Interaction) -> bool:
 
 
 def can_use_notice_admin(interaction: discord.Interaction) -> bool:
-    """봇 소유자, 서버 소유자 또는 지정된 공지 관리자만 공지 기능을 사용합니다."""
+    pass
     if is_suspended(interaction.user.id):
         return False
     return (
@@ -406,7 +411,7 @@ def can_use_notice_admin(interaction: discord.Interaction) -> bool:
 
 
 def is_owner(interaction: discord.Interaction) -> bool:
-    """봇 애플리케이션 소유자와 현재 서버 소유자를 모두 소유주로 취급합니다."""
+    pass
     return (
         interaction.guild is not None
         and (
@@ -430,7 +435,7 @@ async def get_non_responders(
 ) -> tuple[discord.Message, list[discord.Member], int]:
     meeting_id = get_meeting_settings(guild.id).meeting_channel_id
     if meeting_id is None or not isinstance(guild.get_channel(meeting_id), (discord.VoiceChannel, discord.StageChannel)):
-        raise ValueError("먼저 `/회의방등록`으로 현재 사용할 회의방을 등록해 주세요.")
+        raise ValueError("먼저 `/설정패널`의 회의 메뉴에서 현재 사용할 회의방을 등록해 주세요.")
     message = await fetch_target_message(bot, target)
     responded_ids: set[int] = set()
 
@@ -447,7 +452,7 @@ async def get_non_responders(
 
 
 def safe_name(member: discord.Member) -> str:
-    # '<@123>'처럼 해석될 수 있는 문자열도 일반 텍스트로 표시합니다.
+                                             
     return discord.utils.escape_markdown(discord.utils.escape_mentions(member.display_name))
 
 
@@ -471,7 +476,7 @@ def make_pages(members: list[discord.Member]) -> list[str]:
 
 
 def make_mention_pages(members: list[discord.Member]) -> list[str]:
-    """알림을 보내지 않는 실패 인원 멘션 목록을 임베드 페이지 크기로 나눕니다."""
+    pass
     if not members:
         return ["없음"]
 
@@ -491,24 +496,24 @@ def make_mention_pages(members: list[discord.Member]) -> list[str]:
 
 
 async def send_direct_notice(member: discord.Member, notice: str) -> bool | None:
-    """DM 차단은 즉시 포기하고, 제한·일시 오류만 제한적으로 재시도합니다."""
+    pass
     for attempt in range(NOTICE_RETRY_COUNT):
-        if member.id in get_notice_exemptions(0):
+        if member.id in get_notice_exemptions(member.guild.id) or any(r.id in get_exemption_roles(member.guild.id) for r in member.roles):
             return None
         try:
             await member.send(
                 notice,
-                # 공지 내용에 들어 있는 @everyone, 역할, 다른 사용자 멘션은 알리지 않습니다.
+                
                 allowed_mentions=discord.AllowedMentions(users=[member], roles=False, everyone=False),
             )
             return True
         except (discord.Forbidden, discord.NotFound):
-            # 사용자가 서버 DM을 차단했거나 탈퇴한 경우: 즉시 실패 처리합니다.
+            
             return False
         except discord.HTTPException as error:
             status = getattr(error, "status", None)
-            # discord.py는 대부분의 429 제한을 내부에서 기다린 뒤 처리합니다.
-            # 그래도 제한(429) 또는 Discord의 일시 서버 오류(5xx)가 전달되면 재시도합니다.
+            
+            
             should_retry = status == 429 or (isinstance(status, int) and status >= 500)
             if not should_retry or attempt == NOTICE_RETRY_COUNT - 1:
                 return False
@@ -554,7 +559,7 @@ class ResultView(discord.ui.View):
         embed.add_field(name="선택 이모지", value=emoji_label, inline=True)
         embed.add_field(name="회의방 대상 인원 (예외 제외)", value=f"{self.total_members}명", inline=True)
         embed.add_field(name="미반응자", value=f"{len(self.members)}명", inline=True)
-        # 목록은 3,700자까지 나뉘므로 1,024자 제한의 필드 대신 본문에 표시합니다.
+        
         embed.description = self.pages[self.page]
         embed.set_footer(text=f"페이지 {self.page + 1}/{len(self.pages)} · 목록에서는 멘션되지 않습니다.")
         return embed
@@ -589,7 +594,7 @@ class ResultView(discord.ui.View):
 
     @discord.ui.button(label="미반응자 멘션", style=discord.ButtonStyle.danger)
     async def mention(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
-        # 실제 알림은 이 버튼을 눌렀을 때만, 일반 채널 메시지로 보냅니다.
+        
         await interaction.response.defer(ephemeral=True)
         try:
             self.target = get_target(self.guild.id) or self.target
@@ -611,7 +616,7 @@ class ResultView(discord.ui.View):
             chunks.append(" ".join(current))
 
         for index, chunk in enumerate(chunks, start=1):
-            chunk = filter_exception_mentions(chunk)
+            chunk = filter_exception_mentions(chunk, interaction.guild.id)
             if not chunk:
                 continue
             await interaction.channel.send(
@@ -641,7 +646,7 @@ def make_member_pages(members: list[discord.Member], empty_message: str) -> list
 
 
 class MemberResultView(discord.ui.View):
-    """회의 미참여자·잠수 의심자처럼 특정 멤버 목록을 보여주고 멘션합니다."""
+    pass
 
     def __init__(
         self,
@@ -653,6 +658,7 @@ class MemberResultView(discord.ui.View):
         empty_message: str,
         mention_message: str,
         refresh_members=None,
+        excluded_count: int | None = None,
     ) -> None:
         super().__init__(timeout=900)
         self.owner_id = owner_id
@@ -662,6 +668,7 @@ class MemberResultView(discord.ui.View):
         self.count_label = count_label
         self.mention_message = mention_message
         self.refresh_members = refresh_members
+        self.excluded_count = excluded_count
         self.empty_message = empty_message
         self.refresh_lock = asyncio.Lock()
         self.pages = make_member_pages(members, empty_message)
@@ -687,10 +694,15 @@ class MemberResultView(discord.ui.View):
 
     def embed(self) -> discord.Embed:
         embed = discord.Embed(title=self.title, colour=discord.Colour.orange())
-        embed.add_field(name="대상 인원", value=f"{self.total_members}명", inline=True)
+        embed.add_field(name="전체 인원" if self.excluded_count is not None else "대상 인원", value=f"{self.total_members}명", inline=True)
+        if self.excluded_count is not None:
+            embed.add_field(name="예외 인원", value=f"{self.excluded_count}명", inline=True)
         embed.add_field(name=self.count_label, value=f"{len(self.members)}명", inline=True)
         embed.description = self.pages[self.page]
         embed.set_footer(text=f"페이지 {self.page + 1}/{len(self.pages)} · 목록에서는 멘션되지 않습니다.")
+        if self.excluded_count is not None:
+            reacted = self.total_members - self.excluded_count - len(self.members)
+            embed.set_footer(text=f"페이지 {self.page + 1}/{len(self.pages)} · 반응자 {reacted}명 · 예외 인원은 예외자·불참자 중복 제외 합계 · 목록에서는 멘션되지 않습니다.")
         return embed
 
     @discord.ui.button(label="이전", style=discord.ButtonStyle.secondary)
@@ -720,11 +732,12 @@ class MemberResultView(discord.ui.View):
         if self.refresh_members is None:
             return True
         try:
-            members, total = await asyncio.wait_for(self.refresh_members(), timeout=90)
+            members, total, excluded = await asyncio.wait_for(self.refresh_members(), timeout=90)
         except (discord.HTTPException, ValueError, asyncio.TimeoutError):
             await interaction.followup.send("최신 반응을 확인하지 못했습니다. 잘못된 멘션을 막기 위해 전송하지 않습니다. 메시지와 봇 권한을 확인해 주세요.", ephemeral=True)
             return False
         self.members, self.total_members = members, total
+        self.excluded_count = excluded
         self.pages = make_member_pages(members, self.empty_message)
         self.page = 0
         self.update_buttons()
@@ -759,7 +772,7 @@ class MemberResultView(discord.ui.View):
             chunks.append(" ".join(current))
         if interaction.channel is not None:
             for chunk in chunks:
-                chunk = filter_exception_mentions(chunk)
+                chunk = filter_exception_mentions(chunk, interaction.guild.id)
                 if not chunk:
                     continue
                 await interaction.channel.send(
@@ -810,7 +823,7 @@ class AbsenceReasonModal(discord.ui.Modal, title="불참 사유 신청"):
             await interaction.response.send_message("사유방에 신청을 보낼 수 없습니다. 봇 권한을 확인해 주세요.", ephemeral=True)
             return
         set_absence_request_message(request_id, reason_channel.id, request_message.id)
-        await interaction.response.send_message("불참 사유 신청을 보냈습니다. 소유주의 검토를 기다려 주세요.", ephemeral=True)
+        await interaction.response.send_message("불참 사유 신청을 보냈습니다. 관리자의 검토를 기다려 주세요.", ephemeral=True)
 
 
 class MeetingAnnouncementModal(discord.ui.Modal, title="회의 공지 작성"):
@@ -818,12 +831,15 @@ class MeetingAnnouncementModal(discord.ui.Modal, title="회의 공지 작성"):
     content = discord.ui.TextInput(label="공지 내용", style=discord.TextStyle.paragraph, max_length=1500)
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
+        if not can_use_notice_admin(interaction):
+            await interaction.response.send_message("소유자 또는 등록된 관리자만 회의 공지를 보낼 수 있습니다.", ephemeral=True)
+            return
         if interaction.guild is None:
             await interaction.response.send_message("서버에서만 사용할 수 있습니다.", ephemeral=True)
             return
         settings = get_meeting_settings(interaction.guild.id)
         if settings.notice_channel_id is None:
-            await interaction.response.send_message("먼저 `/공지방등록`으로 공지방을 지정해 주세요.", ephemeral=True)
+            await interaction.response.send_message("먼저 `/설정패널`의 회의 메뉴에서 공지방을 지정해 주세요.", ephemeral=True)
             return
         notice_channel = bot.get_channel(settings.notice_channel_id)
         if notice_channel is None:
@@ -907,8 +923,8 @@ class AbsenceDecisionView(discord.ui.View):
         self.add_item(AbsenceDecisionButton(request_id, approved=False))
 
     async def handle_decision(self, interaction: discord.Interaction, approved: bool) -> None:
-        if not is_owner(interaction):
-            await interaction.response.send_message("봇 소유자 또는 서버 소유자만 사유를 처리할 수 있습니다.", ephemeral=True)
+        if not can_use_notice_admin(interaction):
+            await interaction.response.send_message("소유자 또는 등록된 관리자만 사유를 처리할 수 있습니다.", ephemeral=True)
             return
         if interaction.message is None or not interaction.message.embeds:
             await interaction.response.send_message("원본 신청 임베드를 찾을 수 없어 처리하지 않았습니다.", ephemeral=True)
@@ -954,7 +970,7 @@ admin_group = app_commands.Group(name="관리자", description="공지용 봇 �
 async def on_voice_state_update(
     member: discord.Member, before: discord.VoiceState, after: discord.VoiceState
 ) -> None:
-    """등록된 회의방의 입장·퇴장을 등록된 로그방으로 기록합니다."""
+    pass
     if member.bot or member.guild is None:
         return
     if meeting_phase(member.guild.id) != "active":
@@ -964,7 +980,7 @@ async def on_voice_state_update(
         return
     was_in_meeting = before.channel is not None and before.channel.id == settings.meeting_channel_id
     is_in_meeting = after.channel is not None and after.channel.id == settings.meeting_channel_id
-    # 같은 회의방에서의 음소거, 화면공유 등의 상태 변화는 로그로 남기지 않습니다.
+    
     if was_in_meeting == is_in_meeting:
         return
     log_channel = bot.get_channel(settings.log_channel_id)
@@ -993,8 +1009,8 @@ async def on_voice_state_update(
     )
 
 
-async def get_meeting_members(guild: discord.Guild, meeting_channel_id: int) -> list[discord.Member]:
-    exempt_ids = get_notice_exemptions(guild.id)
+async def get_meeting_members(guild: discord.Guild, meeting_channel_id: int, *, include_excluded=False) -> list[discord.Member]:
+    exempt_ids = set() if include_excluded else get_notice_exemptions(guild.id)
     return [
         member
         async for member in guild.fetch_members(limit=None)
@@ -1098,11 +1114,11 @@ async def meeting_notice(interaction: discord.Interaction) -> None:
     if interaction.guild is None:
         await interaction.response.send_message("서버에서만 사용할 수 있습니다.", ephemeral=True)
         return
-    if not is_owner(interaction):
-        await interaction.response.send_message("봇 소유자 또는 서버 소유자만 회의 공지를 보낼 수 있습니다.", ephemeral=True)
+    if not can_use_notice_admin(interaction):
+        await interaction.response.send_message("소유자 또는 등록된 관리자만 회의 공지를 보낼 수 있습니다.", ephemeral=True)
         return
     if get_meeting_settings(interaction.guild.id).notice_channel_id is None:
-        await interaction.response.send_message("먼저 `/공지방등록`으로 공지방을 지정해 주세요.", ephemeral=True)
+        await interaction.response.send_message("먼저 `/설정패널`의 회의 메뉴에서 공지방을 지정해 주세요.", ephemeral=True)
         return
     await interaction.response.send_modal(MeetingAnnouncementModal())
 
@@ -1112,8 +1128,8 @@ async def meeting_notice(interaction: discord.Interaction) -> None:
 @app_commands.describe(동작="추가 또는 제거", 유저="불참 명단을 변경할 유저")
 @app_commands.choices(동작=[app_commands.Choice(name="추가", value="add"), app_commands.Choice(name="제거", value="remove")])
 async def manual_absence(interaction: discord.Interaction, 동작: app_commands.Choice[str], 유저: discord.Member) -> None:
-    if not is_owner(interaction):
-        await interaction.response.send_message("봇 소유자 또는 서버 소유자만 불참자를 관리할 수 있습니다.", ephemeral=True)
+    if not can_use_notice_admin(interaction):
+        await interaction.response.send_message("소유자 또는 등록된 관리자만 불참자를 관리할 수 있습니다.", ephemeral=True)
         return
     if 유저.bot:
         await interaction.response.send_message("봇은 불참자 대상이 아닙니다.", ephemeral=True)
@@ -1132,9 +1148,9 @@ async def approved_absence_list(interaction: discord.Interaction) -> None:
     if not can_review_meeting(interaction):
         await interaction.response.send_message("서버 관리 권한이 필요합니다.", ephemeral=True)
         return
-    pages = make_absence_pages(get_approved_absences(interaction.guild.id))
+    pages = make_absence_pages(get_absence_roster(interaction.guild.id))
     for index, page in enumerate(pages, start=1):
-        embed = discord.Embed(title="승인된 불참자 명단", description=page, colour=discord.Colour.gold())
+        embed = discord.Embed(title="불참자 명단 · 예외자 포함", description=page, colour=discord.Colour.gold())
         if len(pages) > 1:
             embed.set_footer(text=f"페이지 {index}/{len(pages)}")
         if index == 1:
@@ -1157,6 +1173,9 @@ async def check_absence_reason(interaction: discord.Interaction, 유저: discord
         await interaction.response.send_message("서버 관리 권한이 필요합니다.", ephemeral=True)
         return
     reason = get_approved_absence(interaction.guild.id, 유저.id)
+    if reason is None and (유저.id in get_notice_exemptions(interaction.guild.id)
+                           or any(role.id in get_exemption_roles(interaction.guild.id) for role in 유저.roles)):
+        reason = "예외 설정으로 자동 포함된 불참자입니다."
     if reason is None:
         await interaction.response.send_message("불참자가 아닙니다.", ephemeral=True)
         return
@@ -1176,7 +1195,7 @@ async def check_meeting_non_participants(interaction: discord.Interaction) -> No
         return
     meeting_channel_id = get_meeting_settings(interaction.guild.id).meeting_channel_id
     if meeting_channel_id is None:
-        await interaction.response.send_message("먼저 `/회의방등록`으로 회의방을 지정해 주세요.", ephemeral=True)
+        await interaction.response.send_message("먼저 `/설정패널`의 회의 메뉴에서 회의방을 지정해 주세요.", ephemeral=True)
         return
     await interaction.response.defer()
     members, total = await get_meeting_non_participants(interaction.guild, meeting_channel_id)
@@ -1205,7 +1224,7 @@ async def collect_reacted_ids(message):
 
 
 async def find_guild_message(guild, preferred_channel, message_id):
-    """Message IDs do not contain a channel ID; search readable server channels."""
+    pass
     seen = set()
 
     async def lookup(channel):
@@ -1226,7 +1245,7 @@ async def find_guild_message(guild, preferred_channel, message_id):
         message = await lookup(candidate)
         if message is not None:
             return message
-    # Archived threads are not included in the guild's active thread cache.
+    
     for parent in guild.channels:
         if not hasattr(parent, "archived_threads"):
             continue
@@ -1251,11 +1270,13 @@ async def get_idle_members(guild, channel, message_id):
     meeting_channel_id = get_meeting_settings(guild.id).meeting_channel_id
     if meeting_channel_id is None:
         raise ValueError("회의방이 등록되지 않았습니다.")
-    # Always fetch again: an earlier result must not be reused for a mention.
-    message = await channel.fetch_message(message_id)
+    
+    message = await find_guild_message(guild, channel, message_id)
     reacted_ids = await collect_reacted_ids(message)
-    members = await get_meeting_members(guild, meeting_channel_id)
-    return [m for m in members if m.id not in reacted_ids], len(members)
+    members = await get_meeting_members(guild, meeting_channel_id, include_excluded=True)
+    excluded_ids = get_notice_exemptions(guild.id) | {uid for uid, _ in get_approved_absences(guild.id)}
+    eligible = [m for m in members if m.id not in excluded_ids]
+    return [m for m in eligible if m.id not in reacted_ids], len(members), len(members) - len(eligible)
 
 
 @bot.tree.command(name="잠수확인", description="회의방 참여자 중 메시지에 일반·슈퍼 반응을 달지 않은 사람을 확인합니다.")
@@ -1269,7 +1290,7 @@ async def check_idle_members(interaction: discord.Interaction, 메시지_id: str
         return
     meeting_channel_id = get_meeting_settings(interaction.guild.id).meeting_channel_id
     if meeting_channel_id is None:
-        await interaction.response.send_message("먼저 `/회의방등록`으로 회의방을 지정해 주세요.", ephemeral=True)
+        await interaction.response.send_message("먼저 `/설정패널`의 회의 메뉴에서 회의방을 지정해 주세요.", ephemeral=True)
         return
     try:
         message_id = int(메시지_id)
@@ -1284,9 +1305,9 @@ async def check_idle_members(interaction: discord.Interaction, 메시지_id: str
         return await get_idle_members(interaction.guild, interaction.channel, message_id)
 
     try:
-        idle_members, total = await asyncio.wait_for(refresh_members(), timeout=90)
+        idle_members, total, excluded = await asyncio.wait_for(refresh_members(), timeout=90)
     except discord.NotFound:
-        await interaction.followup.send("현재 채널에서 해당 메시지나 반응을 찾지 못했습니다. 메시지가 있는 채널에서 다시 실행해 주세요.", ephemeral=True)
+        await interaction.followup.send("해당 메시지나 반응을 찾지 못했습니다. 메시지 ID와 봇의 채널 읽기 권한을 확인해 주세요.", ephemeral=True)
         return
     except (discord.HTTPException, ValueError, asyncio.TimeoutError):
         await interaction.followup.send("메시지·반응·인원 조회를 완료하지 못했습니다. 일부 결과로 잠수자를 판정하지 않습니다. 권한 확인 후 다시 시도해 주세요.", ephemeral=True)
@@ -1297,9 +1318,10 @@ async def check_idle_members(interaction: discord.Interaction, 메시지_id: str
         total,
         "회의방 잠수 확인",
         "미반응자",
-        "현재 회의방에 참여한 모든 사람이 메시지에 반응했습니다.",
+        "예외자·불참자를 제외한 회의방 인원 중 미반응자가 없습니다.",
         "반응 확인 부탁드립니다.",
         refresh_members=refresh_members,
+        excluded_count=excluded,
     )
     if not (can_manage(interaction) or can_use_notice_admin(interaction)):
         view.remove_item(view.mention)
@@ -1311,7 +1333,7 @@ async def check_idle_members(interaction: discord.Interaction, 메시지_id: str
 async def get_outside_reactors(guild, channel, message_id):
     meeting_id = get_meeting_settings(guild.id).meeting_channel_id
     if meeting_id is None:
-        raise ValueError("먼저 `/회의방등록`으로 회의방을 지정해 주세요.")
+        raise ValueError("먼저 `/설정패널`의 회의 메뉴에서 회의방을 지정해 주세요.")
     message = await find_guild_message(guild, channel, message_id)
     reacted_ids = await collect_reacted_ids(message)
     exempt_ids = get_notice_exemptions(guild.id)
@@ -1327,8 +1349,8 @@ async def check_outside_reactors(interaction: discord.Interaction, 메시지id: 
     if interaction.guild is None or interaction.channel is None:
         await interaction.response.send_message("서버에서만 사용할 수 있습니다.", ephemeral=True)
         return
-    if not is_owner(interaction):
-        await interaction.response.send_message("봇 소유자 또는 서버 소유자만 사용할 수 있습니다.", ephemeral=True)
+    if not can_use_notice_admin(interaction):
+        await interaction.response.send_message("소유자 또는 등록된 관리자만 사용할 수 있습니다.", ephemeral=True)
         return
     try:
         message_id = int(메시지id)
@@ -1397,7 +1419,7 @@ async def send_notice(interaction: discord.Interaction, 내용: str) -> None:
     total_members = 0
     exempt_count = 0
 
-    # fetch_members로 캐시에 없는 현재 서버 멤버도 포함합니다.
+    
     async for member in interaction.guild.fetch_members(limit=None):
         if member.bot:
             continue
@@ -1405,7 +1427,7 @@ async def send_notice(interaction: discord.Interaction, 내용: str) -> None:
             exempt_count += 1
             continue
         total_members += 1
-        notice = f"# [정타버스 공지]\n\n{내용}\n\n-# 공지 DM입니다 {member.mention}"
+        notice = f"# [정점 공지]\n\n{내용}\n\n-# 공지 DM입니다 {member.mention}"
         result = await send_direct_notice(member, notice)
         if result is None:
             total_members -= 1
@@ -1414,7 +1436,7 @@ async def send_notice(interaction: discord.Interaction, 내용: str) -> None:
             sent_count += 1
         else:
             failed_members.append(member)
-        # 짧은 간격만 두고, Discord의 실제 제한은 라이브러리가 처리합니다.
+        
         await asyncio.sleep(0.1)
 
     failed_count = len(failed_members)
@@ -1431,7 +1453,7 @@ async def send_notice(interaction: discord.Interaction, 내용: str) -> None:
         await interaction.followup.send(
             embed=embed,
             ephemeral=True,
-            # 실패 목록은 보기용이며, 실패한 사람에게 다시 알리지 않습니다.
+            
             allowed_mentions=discord.AllowedMentions.none(),
         )
 
@@ -1551,7 +1573,7 @@ def warning_role(guild: discord.Guild) -> discord.Role:
         row = connection.execute("SELECT role_id FROM warning_settings WHERE guild_id = ?", (guild.id,)).fetchone()
     role = guild.get_role(row[0]) if row else None
     if role is None:
-        raise ValueError("먼저 `/경고역할`로 사용할 역할을 지정해 주세요.")
+        raise ValueError("먼저 `/설정패널`의 기타 메뉴에서 사용할 역할을 지정해 주세요.")
     me = guild.me
     if role.is_default() or role.managed or me is None or not me.guild_permissions.manage_roles or role >= me.top_role:
         raise ValueError("봇의 역할 관리 권한을 켜고, 봇 역할을 경고 역할보다 위로 올려 주세요. 기본·자동 관리 역할은 사용할 수 없습니다.")
@@ -1561,7 +1583,7 @@ def warning_role(guild: discord.Guild) -> discord.Role:
 def can_warn(interaction: discord.Interaction) -> bool:
     if is_suspended(interaction.user.id):
         return False
-    return is_owner(interaction) or (
+    return can_use_notice_admin(interaction) or (
         isinstance(interaction.user, discord.Member) and interaction.user.guild_permissions.manage_roles
     )
 
@@ -1569,7 +1591,7 @@ def can_warn(interaction: discord.Interaction) -> bool:
 async def change_warning_roles(interaction: discord.Interaction, ids: list[int], adding: bool, message_id: int | None = None) -> str:
     guild = interaction.guild
     role = warning_role(guild)
-    if not is_owner(interaction) and role >= interaction.user.top_role:
+    if not can_use_notice_admin(interaction) and role >= interaction.user.top_role:
         raise ValueError("자신의 최고 역할보다 낮은 경고 역할만 관리할 수 있습니다.")
     success, skipped, failed = 0, 0, []
     for uid in dict.fromkeys(ids):
@@ -1675,7 +1697,7 @@ async def warning_command(interaction: discord.Interaction, 동작: app_commands
     user7: discord.Member | None = None, user8: discord.Member | None = None, user9: discord.Member | None = None,
     user10: discord.Member | None = None):
     if not can_warn(interaction):
-        await interaction.response.send_message("소유주 또는 역할 관리 권한자가 사용할 수 있습니다.", ephemeral=True)
+        await interaction.response.send_message("소유자, 등록 관리자 또는 역할 관리 권한자가 사용할 수 있습니다.", ephemeral=True)
         return
     await interaction.response.defer(ephemeral=True)
     members = [m.id for m in (user1,user2,user3,user4,user5,user6,user7,user8,user9,user10) if m is not None]
@@ -1691,7 +1713,7 @@ async def warning_command(interaction: discord.Interaction, 동작: app_commands
 @app_commands.guild_only()
 async def warning_list(interaction: discord.Interaction):
     if not can_warn(interaction):
-        await interaction.response.send_message("소유주 또는 역할 관리 권한자가 사용할 수 있습니다.", ephemeral=True)
+        await interaction.response.send_message("소유자, 등록 관리자 또는 역할 관리 권한자가 사용할 수 있습니다.", ephemeral=True)
         return
     await interaction.response.defer(ephemeral=True)
     try:
@@ -1699,7 +1721,7 @@ async def warning_list(interaction: discord.Interaction):
             row = connection.execute("SELECT role_id FROM warning_settings WHERE guild_id = ?", (interaction.guild.id,)).fetchone()
         role = interaction.guild.get_role(row[0]) if row else None
         if role is None:
-            raise ValueError("먼저 `/경고역할`을 지정해 주세요.")
+            raise ValueError("먼저 `/설정패널`의 기타 메뉴에서 경고역할을 지정해 주세요.")
         members = [m async for m in interaction.guild.fetch_members(limit=None) if not m.bot and role in m.roles]
         view = WarningListView(interaction.user.id, members)
         await interaction.followup.send(embed=view.embed(), view=view, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
@@ -1714,7 +1736,7 @@ class MeetingEndView(discord.ui.View):
     @discord.ui.button(label="미참여자 경고 부여", style=discord.ButtonStyle.danger, custom_id="meeting_end_warn")
     async def warn_missing(self, interaction: discord.Interaction, _: discord.ui.Button):
         if not can_warn(interaction):
-            await interaction.response.send_message("소유주 또는 역할 관리 권한자가 사용할 수 있습니다.", ephemeral=True)
+            await interaction.response.send_message("소유자, 등록 관리자 또는 역할 관리 권한자가 사용할 수 있습니다.", ephemeral=True)
             return
         await interaction.response.defer(ephemeral=True)
         guild_id, message_id = interaction.guild.id, interaction.message.id
@@ -1735,8 +1757,8 @@ class MeetingEndView(discord.ui.View):
 
     @discord.ui.button(label="사유 초기화", style=discord.ButtonStyle.danger, custom_id="meeting_end_reset")
     async def reset(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
-        if not is_owner(interaction):
-            await interaction.response.send_message("봇 소유자 또는 서버 소유자만 초기화할 수 있습니다.", ephemeral=True)
+        if not can_use_notice_admin(interaction):
+            await interaction.response.send_message("소유자 또는 등록된 관리자만 초기화할 수 있습니다.", ephemeral=True)
             return
         with database() as connection:
             row = connection.execute(
@@ -1770,8 +1792,8 @@ async def change_meeting_state(interaction: discord.Interaction, starting: bool)
 
 
 async def process_meeting_state(interaction: discord.Interaction, starting: bool) -> None:
-    if not is_owner(interaction):
-        await interaction.followup.send("봇 소유자 또는 서버 소유자만 사용할 수 있습니다.", ephemeral=True)
+    if not can_use_notice_admin(interaction):
+        await interaction.followup.send("소유자 또는 등록된 관리자만 사용할 수 있습니다.", ephemeral=True)
         return
     guild_id = interaction.guild.id
     phase = meeting_phase(guild_id)
@@ -1811,7 +1833,7 @@ async def process_meeting_state(interaction: discord.Interaction, starting: bool
                 logging.getLogger(__name__).exception("회의 종료 정리 실패")
                 await interaction.followup.send("회의방 퇴장 또는 채팅 청소·잠금을 완료하지 못해 종료를 중단했습니다. 일부 작업은 이미 반영됐을 수 있습니다. 채널 관리·멤버 이동 등 봇 권한을 확인한 뒤 /회의 종료를 다시 실행해 주세요.", ephemeral=True)
                 return
-        # 송신 중에도 시작/종료 상태가 적용되며, 실패하면 이전 상태로 복구합니다.
+        
         set_meeting_phase(guild_id, "active" if starting else "ended")
         message = await channel.send(
             content="|| @everyone ||\n# 회의가 시작되었습니다" if starting else "회의가 종료되었습니다",
@@ -1882,6 +1904,33 @@ async def on_ready():
 
 
 
+def get_absence_roster(guild_id: int) -> list[tuple[int, str]]:
+    pass
+    roster = dict(get_approved_absences(guild_id))
+    for user_id in get_notice_exemptions(guild_id):
+        roster.setdefault(user_id, "예외 설정으로 자동 포함된 불참자입니다.")
+    return sorted(roster.items())
+
+
+def get_exemption_roles(guild_id: int) -> set[int]:
+    with closing(database()) as connection, connection:
+        connection.execute("CREATE TABLE IF NOT EXISTS role_exemptions (guild_id INTEGER NOT NULL, role_id INTEGER NOT NULL, PRIMARY KEY(guild_id, role_id))")
+        return {row[0] for row in connection.execute("SELECT role_id FROM role_exemptions WHERE guild_id=?", (guild_id,))}
+
+
+@bot.tree.command(name="사유초기화", description="소유자·등록 관리자: 이 서버의 불참자 명단과 사유를 초기화합니다.")
+@app_commands.guild_only()
+async def reset_meeting_reasons(interaction: discord.Interaction) -> None:
+    if not can_use_notice_admin(interaction):
+        await interaction.response.send_message("소유자 또는 등록된 관리자만 초기화할 수 있습니다.", ephemeral=True)
+        return
+    counts = reset_absence_data(interaction.guild.id)
+    await interaction.response.send_message(
+        f"불참자 {counts[0]}명과 사유 신청 {counts[1]}건을 초기화했습니다. 사유방의 기존 메시지는 남습니다. 회의 진행 상태는 유지됩니다.",
+        ephemeral=True,
+    )
+
+
 bot.tree.add_command(meeting_group)
 bot.tree.add_command(admin_group)
 
@@ -1897,7 +1946,8 @@ donation_feature = donations.install(bot, database)
 import deputies
 deputy_feature = deputies.install(bot, database, is_bot_administrator)
 
-# Discord requires a non-empty description for slash commands and their options.
+import settings_panel
+settings_panel_feature = settings_panel.install(bot, globals())
 for command in bot.tree.walk_commands():
     command.description = '·'
     if isinstance(command, app_commands.Command):
