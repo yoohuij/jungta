@@ -6,6 +6,7 @@ import time
 from contextlib import closing
 import backup_settings
 import server_setup
+import member_logs
 import discord
 from discord import app_commands
 
@@ -274,6 +275,7 @@ class AntiRaid:
         for member in members:
             data["members"][str(member.id)] = [r.id for r in member.roles if not r.is_default() and not r.managed]
         data["bot_ids"] = [m.id for m in members if m.bot]
+        member_logs.exclude_logs(data)
         data["panel_names"] = server_setup.panel_names(data)
         with closing(self.database()) as db, db:
             db.execute("INSERT OR REPLACE INTO raid_backups VALUES (?,?,?,?)",(guild.id,time.time(),json.dumps(data),json.dumps({"roles":{},"channels":{}})))
