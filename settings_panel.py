@@ -241,7 +241,7 @@ class PanelFeature:
         with closing(self.ns['database']()) as db:
             saved = db.execute('SELECT saved FROM raid_backups WHERE guild_id=?', (guild_id,)).fetchone()
         stamp = f'<t:{int(saved[0])}:F>' if saved else '없음'
-        return f'**테러방지 마지막 저장 시점**\n{stamp}\n백업 실행: `/저장` · 복구: `/복구`'
+        return f'**테러방지 마지막 저장 시점**\n{stamp}\n백업 실행: `/저장` · 복구: `/세팅`'
 
 
     def validate_reference(self, guild, key, value):
@@ -322,7 +322,7 @@ class PanelFeature:
     async def apply(self, panel, interaction):
         raid = self.ns['antiraid_feature']
         if raid.lock(interaction.guild.id).locked():
-            raise ValueError('저장·복구·서버이전 중입니다. 작업 종료 후 적용해 주세요.')
+            raise ValueError('저장·세팅 중입니다. 작업 종료 후 적용해 주세요.')
         async with self.lock, AsyncExitStack() as stack:
             await stack.enter_async_context(raid.lock(interaction.guild.id))
             await stack.enter_async_context(self.ns['meeting_chat_feature'].lock(interaction.guild.id))
@@ -714,6 +714,7 @@ def install(bot, ns):
     for name in REPLACED:
         bot.tree.remove_command(name)
     import verification
+    bot.setup_panel = feature
     feature.verification = verification.install(bot, feature)
     import member_logs
     feature.member_logs = member_logs.install(bot, ns['database'], feature)
