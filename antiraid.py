@@ -4,6 +4,8 @@ import json
 import logging
 import time
 from contextlib import closing
+import backup_settings
+import server_setup
 import discord
 from discord import app_commands
 
@@ -250,7 +252,8 @@ class AntiRaid:
         roles = await guild.fetch_roles()
         channels = await guild.fetch_channels()
         members = [m async for m in guild.fetch_members(limit=None)]
-        data = {"name":guild.name,"roles":[],"channels":[],"members":{},"unsupported":[]}
+        settings = backup_settings.snapshot(self.database, guild.id)
+        data = {"settings": settings, "name":guild.name,"roles":[],"channels":[],"members":{},"unsupported":[]}
         for r in roles:
             data["roles"].append(dict(id=r.id,name=r.name,permissions=r.permissions.value,
                 colour=r.colour.value,hoist=r.hoist,mentionable=r.mentionable,position=r.position,managed=r.managed))
@@ -270,6 +273,8 @@ class AntiRaid:
             data["channels"].append(item)
         for member in members:
             data["members"][str(member.id)] = [r.id for r in member.roles if not r.is_default() and not r.managed]
+        data["bot_ids"] = [m.id for m in members if m.bot]
+        data["panel_names"] = server_setup.panel_names(data)
         with closing(self.database()) as db, db:
             db.execute("INSERT OR REPLACE INTO raid_backups VALUES (?,?,?,?)",(guild.id,time.time(),json.dumps(data),json.dumps({"roles":{},"channels":{}})))
         return f"역할 {len(roles)}개, 채널 {len(data['channels'])}개, 멤버 {len(members)}명 저장. 포럼·미디어·공지 채널 등 복구 미지원 {len(data['unsupported'])}개."
@@ -525,13 +530,7 @@ def install(bot,database,owner_check):
                 result=f"저장 실패: {exc}"
             await interaction.followup.send(result[:1900],ephemeral=True,allowed_mentions=discord.AllowedMentions.none())
 
-    @bot.tree.command(name="복구",description="저장된 채널·역할·멤버 역할 복구")
-    @app_commands.guild_only()
-    async def restore(interaction:discord.Interaction):
-        if not feature.manager(interaction):
-            await interaction.response.send_message("등록 관리자·소유주만 사용할 수 있습니다.",ephemeral=True); return
-        await interaction.response.send_message("마지막 백업의 채널·역할 설정으로 복구합니다. 밴 해제나 의심자 권한 복귀는 하지 않습니다.",
-            view=ConfirmRestore(feature,interaction.user.id),ephemeral=True)
+    server_setup.register(feature)
 
     @bot.tree.command(name="해결",description="소유주 전용 의심자 정지 해제 및 관리 권한 복귀")
     @app_commands.guild_only()
