@@ -33,6 +33,8 @@ class AntiRaid:
         self.bot, self.database, self.owner_check = bot, database, owner_check
         self.locks, self.actor_locks, self.log_locks = {}, {}, {}
         self.resolving = set()
+        self.jobs = {}
+        self.automation_paused = set()
         with closing(database()) as db, db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS raid_backups(guild_id INTEGER PRIMARY KEY, saved REAL NOT NULL, data TEXT NOT NULL, maps TEXT NOT NULL);
@@ -42,6 +44,42 @@ class AntiRaid:
                 CREATE TABLE IF NOT EXISTS raid_incidents(id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id INTEGER, actor INTEGER, details TEXT, result TEXT, stamp REAL, restored INTEGER NOT NULL DEFAULT 0);
             """)
             self.suspended = {(g,u) for g,u in db.execute("SELECT guild_id,user_id FROM raid_suspects WHERE active=1")}
+
+    async def run_operation(self, interaction, title, work):
+        guild_id = interaction.guild.id
+        lock = self.lock(guild_id)
+        if lock.locked():
+            await interaction.followup.send("저장·세팅 처리 중입니다.", ephemeral=True)
+            return
+        async with lock:
+            view = OperationView(self, interaction.user.id, guild_id)
+            message = await interaction.followup.send(f"{title} 진행 중입니다.", view=view, ephemeral=True, wait=True)
+            async def progress(text):
+                await message.edit(content=text[:1900], view=view, allowed_mentions=discord.AllowedMentions.none())
+            async def execute():
+                async with asyncio.timeout(720):
+                    return await work(progress)
+            task = asyncio.create_task(execute())
+            view.task = task
+            self.jobs[guild_id] = task
+            if title != "저장":
+                self.automation_paused.add(guild_id)
+            completed_view = None
+            try:
+                result = await task
+                text = f"최종종료 · {title} 처리가 완료되었습니다.\n{result}"
+            except asyncio.CancelledError:
+                if not view.cancel_requested:
+                    raise
+                text = f"{title} 작업을 중단했습니다. 이미 반영된 변경은 유지됩니다. 다시 실행할 수 있습니다."
+            except Exception as exc:
+                LOG.exception("%s 처리 실패", title)
+                text = f"{title} 중단: {type(exc).__name__}: {exc}\n일부 변경은 반영됐을 수 있습니다. 확인 후 다시 실행해 주세요."
+            finally:
+                self.jobs.pop(guild_id, None)
+                self.automation_paused.discard(guild_id)
+                view.stop()
+            await message.edit(content=text[:1950], view=completed_view, allowed_mentions=discord.AllowedMentions.none())
 
     def blocked(self, user_id):
         return any(u == user_id for _,u in self.suspended)
@@ -251,7 +289,7 @@ class AntiRaid:
         if any(g==guild.id for g,u in self.suspended):
             raise ValueError("미해결 의심자가 있어 기존 백업을 덮어쓸 수 없습니다.")
         roles = await guild.fetch_roles()
-        channels = await guild.fetch_channels()
+        channels = await server_setup.fetch_channels(guild)
         members = [m async for m in guild.fetch_members(limit=None)]
         settings = backup_settings.snapshot(self.database, guild.id)
         data = {"settings": settings, "name":guild.name,"roles":[],"channels":[],"members":{},"unsupported":[]}
@@ -279,7 +317,7 @@ class AntiRaid:
         data["panel_names"] = server_setup.panel_names(data)
         with closing(self.database()) as db, db:
             db.execute("INSERT OR REPLACE INTO raid_backups VALUES (?,?,?,?)",(guild.id,time.time(),json.dumps(data),json.dumps({"roles":{},"channels":{}})))
-        return f"역할 {len(roles)}개, 채널 {len(data['channels'])}개, 멤버 {len(members)}명 저장. 포럼·미디어·공지 채널 등 복구 미지원 {len(data['unsupported'])}개."
+        return f"역할 {len(roles)}개, 채널 {len(data['channels'])}개, 멤버 {len(members)}명, 설정·양식 {len(settings)}종 저장. 포럼·미디어·공지 채널 등 복구 미지원 {len(data['unsupported'])}개."
 
     def save_maps(self,guild_id,maps):
         with closing(self.database()) as db, db:
@@ -336,7 +374,7 @@ class AntiRaid:
             if positions: await guild.edit_role_positions(positions=positions,reason="백업 역할 순서 복구")
         except discord.HTTPException:
             errors.append("일부 역할 위치 복구 실패")
-        current_channels={c.id:c for c in await guild.fetch_channels()}
+        current_channels={c.id:c for c in await server_setup.fetch_channels(guild)}
         for c in sorted(data["channels"],key=lambda c:(c["type"]!=4,c["position"])):
             cid=maps["channels"].get(str(c["id"]),c["id"])
             channel=current_channels.get(cid)
@@ -450,6 +488,27 @@ class AntiRaid:
         await self.log_channel(guild)
         return "의심자 정지를 해제하고 저장된 역할을 복원했습니다. 기존 봇 관리자 등록을 다시 사용할 수 있습니다."
 
+class OperationView(discord.ui.View):
+    def __init__(self, feature, user_id, guild_id):
+        super().__init__(timeout=800)
+        self.feature, self.user_id, self.guild_id = feature, user_id, guild_id
+        self.task = None
+        self.cancel_requested = False
+
+    @discord.ui.button(label="중단", style=discord.ButtonStyle.danger)
+    async def cancel(self, interaction, button):
+        await interaction.response.defer(ephemeral=True)
+        if interaction.user.id != self.user_id or interaction.guild_id != self.guild_id:
+            await interaction.followup.send("작업을 시작한 사람만 중단할 수 있습니다.", ephemeral=True)
+            return
+        if self.task is None or self.task.done():
+            await interaction.followup.send("이미 종료된 작업입니다.", ephemeral=True)
+            return
+        self.cancel_requested = True
+        self.task.cancel()
+        await interaction.followup.send("중단을 요청했습니다. 이미 처리된 변경은 유지됩니다.", ephemeral=True)
+
+
 class RecoveryView(discord.ui.View):
     def __init__(self,feature,incident_id):
         super().__init__(timeout=None)
@@ -516,21 +575,15 @@ def install(bot,database,owner_check):
         await interaction.response.defer(ephemeral=True)
         if not owner_check(interaction):
             await interaction.followup.send("소유주만 저장할 수 있습니다.",ephemeral=True); return
-        lock=feature.lock(interaction.guild.id)
-        if lock.locked():
-            await interaction.followup.send("저장·복구 처리 중입니다.",ephemeral=True); return
-        async with lock:
-            try:
-                perms=interaction.guild.me.guild_permissions
-                if not all((perms.view_audit_log,perms.manage_roles,perms.manage_channels,perms.ban_members)):
-                    raise ValueError("봇에 감사 로그 보기·역할 관리·채널 관리·멤버 차단 권한이 필요합니다.")
-                async with asyncio.timeout(720):
-                    channel=await feature.log_channel(interaction.guild)
-                    result=await feature.save_backup(interaction.guild)
-                result+=f"\n감지 활성화: 10초 내 삭제 3개 또는 역할 제거 5명. 기록방: {channel.mention}"
-            except (ValueError,discord.HTTPException,asyncio.TimeoutError) as exc:
-                result=f"저장 실패: {exc}"
-            await interaction.followup.send(result[:1900],ephemeral=True,allowed_mentions=discord.AllowedMentions.none())
+        async def work(progress):
+            perms=interaction.guild.me.guild_permissions
+            if not all((perms.view_audit_log,perms.manage_roles,perms.manage_channels,perms.ban_members)):
+                raise ValueError("봇에 감사 로그 보기·역할 관리·채널 관리·멤버 차단 권한이 필요합니다.")
+            channel=await feature.log_channel(interaction.guild)
+            await progress("역할·채널·유저별 역할 및 기본 설정·메시지 양식 저장 중입니다.")
+            result=await feature.save_backup(interaction.guild)
+            return result+f"\n감지 활성화: 10초 내 삭제 3개 또는 역할 제거 5명. 기록방: {channel.mention}"
+        await feature.run_operation(interaction, "저장", work)
 
     server_setup.register(feature)
 
