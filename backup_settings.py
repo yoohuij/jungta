@@ -2,6 +2,17 @@ from contextlib import closing
 import re
 import json
 import base64
+import zlib
+
+
+def decode_backup(raw):
+    data = json.loads(raw)
+    if 'member_chunks_v1' in data:
+        members = {}
+        for chunk in data.pop('member_chunks_v1'):
+            members.update(json.loads(zlib.decompress(base64.b64decode(chunk, validate=True))))
+        data['members'] = members
+    return data
 
 
 CONFIG = {
