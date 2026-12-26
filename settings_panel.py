@@ -343,7 +343,7 @@ class PanelFeature:
                     if changed & {'ranking_channel', 'ranking_text'} and config['ranking_channel'] and config['ranking_template']:
                         await donation.update_ranking(guild.id)
                 except (ValueError, discord.HTTPException) as exc:
-                    problems.append(f'후원 자동 반영: {type(exc).__name__}')
+                    problems.append(f'후원 자동 반영: {str(exc)[:350]}')
         return problems
 
 
