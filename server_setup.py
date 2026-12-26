@@ -511,7 +511,7 @@ def register(feature):
                                     (source,stamp)).fetchone()
             if record is None:
                 raise ValueError('저장본이 변경되었습니다. 다시 선택하세요.')
-            data = json.loads(record[0])
+            data = backup_settings.decode_backup(record[0])
             plan = await plan_for(feature,i.guild,source,data)
             embed = discord.Embed(title='세팅 전 확인', colour=discord.Colour.orange())
             embed.add_field(name='저장본 → 대상', value=f"{data['name']} ({source}) → {i.guild.name} ({i.guild_id})\n<t:{int(stamp)}:F>", inline=False)
