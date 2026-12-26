@@ -1,5 +1,7 @@
 """Audit-log based, opt-in server protection with durable backups and suspensions."""
 import asyncio
+import zlib
+import base64
 import json
 import logging
 import time
@@ -104,10 +106,14 @@ class AntiRaid:
         return (interaction.guild is not None and not self.blocked(interaction.user.id)
                 and (self.owner_check(interaction) or self.registered(interaction.user.id)))
 
+    def has_backup(self, guild_id):
+        with closing(self.database()) as db:
+            return db.execute("SELECT 1 FROM raid_backups WHERE guild_id=?", (guild_id,)).fetchone() is not None
+
     def backup(self, guild_id):
         with closing(self.database()) as db:
             row = db.execute("SELECT saved,data,maps FROM raid_backups WHERE guild_id=?", (guild_id,)).fetchone()
-        return (row[0], json.loads(row[1]), json.loads(row[2])) if row else None
+        return (row[0], backup_settings.decode_backup(row[1]), json.loads(row[2])) if row else None
 
     async def log_channel(self, guild):
         async with self.log_locks.setdefault(guild.id, asyncio.Lock()):
@@ -226,7 +232,7 @@ class AntiRaid:
 
     async def audit(self, entry):
         kind = event_kind(entry)
-        if not kind or self.backup(entry.guild.id) is None:
+        if not kind or not self.has_backup(entry.guild.id):
             return
                                                                                 
         if entry.user_id == getattr(self.bot.user,"id",None):
@@ -290,9 +296,8 @@ class AntiRaid:
             raise ValueError("미해결 의심자가 있어 기존 백업을 덮어쓸 수 없습니다.")
         roles = await guild.fetch_roles()
         channels = await server_setup.fetch_channels(guild)
-        members = [m async for m in guild.fetch_members(limit=None)]
         settings = backup_settings.snapshot(self.database, guild.id)
-        data = {"settings": settings, "name":guild.name,"roles":[],"channels":[],"members":{},"unsupported":[]}
+        data = {"settings": settings, "name":guild.name,"roles":[],"channels":[],"member_chunks_v1":[],"unsupported":[]}
         for r in roles:
             data["roles"].append(dict(id=r.id,name=r.name,permissions=r.permissions.value,
                 colour=r.colour.value,hoist=r.hoist,mentionable=r.mentionable,position=r.position,managed=r.managed))
@@ -310,14 +315,29 @@ class AntiRaid:
             if isinstance(c,(discord.VoiceChannel,discord.StageChannel)):
                 item.update(bitrate=c.bitrate,user_limit=c.user_limit,rtc_region=c.rtc_region)
             data["channels"].append(item)
-        for member in members:
-            data["members"][str(member.id)] = [r.id for r in member.roles if not r.is_default() and not r.managed]
-        data["bot_ids"] = [m.id for m in members if m.bot]
+        count = 0
+        data["bot_ids"] = []
+        batch = {}
+
+        def flush():
+            raw = json.dumps(batch, separators=(",", ":")).encode("ascii")
+            data["member_chunks_v1"].append(base64.b64encode(zlib.compress(raw, 1)).decode("ascii"))
+            batch.clear()
+
+        async for member in guild.fetch_members(limit=None):
+            batch[str(member.id)] = [r.id for r in member.roles if not r.is_default() and not r.managed]
+            count += 1
+            if member.bot:
+                data["bot_ids"].append(member.id)
+            if len(batch) >= 256:
+                flush()
+        if batch:
+            flush()
         member_logs.exclude_logs(data)
         data["panel_names"] = server_setup.panel_names(data)
         with closing(self.database()) as db, db:
-            db.execute("INSERT OR REPLACE INTO raid_backups VALUES (?,?,?,?)",(guild.id,time.time(),json.dumps(data),json.dumps({"roles":{},"channels":{}})))
-        return f"역할 {len(roles)}개, 채널 {len(data['channels'])}개, 멤버 {len(members)}명, 설정·양식 {len(settings)}종 저장. 포럼·미디어·공지 채널 등 복구 미지원 {len(data['unsupported'])}개."
+            db.execute("INSERT OR REPLACE INTO raid_backups VALUES (?,?,?,?)",(guild.id,time.time(),json.dumps(data,separators=(",",":")),json.dumps({"roles":{},"channels":{}})))
+        return f"역할 {len(roles)}개, 채널 {len(data['channels'])}개, 멤버 {count}명, 설정·양식 {len(settings)}종 저장. 포럼·미디어·공지 채널 등 복구 미지원 {len(data['unsupported'])}개."
 
     def save_maps(self,guild_id,maps):
         with closing(self.database()) as db, db:
